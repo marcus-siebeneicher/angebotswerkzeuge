@@ -47,7 +47,7 @@ INFO = [
     'ACHTUNG: Diese Datei wird täglich aus der Datenbank neu erzeugt. Änderungen',
     'daran erreichen die Werkzeuge nicht und gehen beim nächsten Lauf verloren.',
     'Gepflegt wird in der Datenpflege:',
-    '   https://barings1995.github.io/angebotswerkzeuge/Datenpflege.html',
+    '   https://marcus-siebeneicher.github.io/angebotswerkzeuge/Datenpflege.html',
     'Wer trotzdem in Excel arbeiten möchte, ändert hier und liest die Datei dort',
     'über »Aus Excel laden« wieder ein – dann steht der Stand in der Datenbank.',
     None,
