@@ -127,6 +127,55 @@ alter table termin
 
 create index if not exists termin_titel_idx on termin (titel_id, reihenfolge);
 
+-- ---------------------------------------------------------------- Staffel --
+-- Rabattstaffeln (seit 20.09.2026), eine Zeile je Stufe. „art" ist 'mal'
+-- (Malstaffel, „ab" zaehlt Belegungen) oder 'menge' (Mengenstaffel, „ab" zaehlt
+-- Seiten). „fachbereich" leer = der Standard des Jahrgangs; sonst die Abweichung
+-- fuer genau diese Fachgruppe. Leer statt null, weil die Eindeutigkeit sonst
+-- nicht griffe: null ist in Postgres nie gleich null.
+
+create table if not exists staffel (
+  id           uuid        primary key default gen_random_uuid(),
+  jahr         text        not null references jahrgang (jahr) on delete cascade,
+  fachbereich  text        not null default '',
+  art          text        not null check (art in ('mal','menge')),
+  ab           integer     not null check (ab > 0),
+  prozent      numeric     not null check (prozent > 0 and prozent < 100),
+  geaendert_am timestamptz not null default now(),
+  unique (jahr, fachbereich, art, ab)
+);
+
+-- ----------------------------------------------------------------- Format --
+-- Formate und Masse (seit 04.10.2026). titel.formatsatz nennt den Formatsatz
+-- des Titels; leer heisst: der erste Formatsatz des Jahrgangs. Text statt
+-- Verweis, wie titel.fachbereich: so ueberlebt die Angabe das Uebernehmen in
+-- den naechsten Jahrgang.
+alter table titel
+  add column if not exists formatsatz text not null default '';
+
+-- Eine Zeile je Eintrag im Fenster „Formate und Maße":
+--   art 'standard' = die Standardformate eines Formatsatzes (eine je Satz),
+--   art 'sonder'   = eine Sonderwerbeform.
+-- „titel" leer = der Standard; sonst die Abweichung fuer genau diesen Titel
+-- (Name wie in titel.name). „preisformate" nennt die Formatnamen aus den
+-- Preisen, zu denen das Datenblatt gehoert. „inhalt" haelt Beschreibung,
+-- Masszeilen, Hinweis und Abbildung, bei den Standardformaten Heftformat,
+-- Beschnitt und die Tabelle mit Satzspiegel und Anschnitt.
+
+create table if not exists format (
+  id           uuid        primary key default gen_random_uuid(),
+  jahr         text        not null references jahrgang (jahr) on delete cascade,
+  satz         text        not null,
+  art          text        not null check (art in ('standard','sonder')),
+  reihenfolge  integer     not null default 0,
+  name         text        not null default '',
+  titel        text        not null default '',
+  preisformate text[]      not null default '{}',
+  inhalt       jsonb       not null default '{}',
+  geaendert_am timestamptz not null default now(),
+  unique (jahr, satz, art, name, titel)
+);
+
 -- -------------------------------------------------------------- Sicherung --
 -- Ein Schnappschuss des ganzen Jahrgangs. Bewusst als ein Block und nicht
 -- aufgeloest: eine Sicherung soll genau den Stand zurueckbringen, der beim
@@ -170,10 +219,16 @@ as $$
   select exists (select 1 from public.berechtigt where benutzer_id = auth.uid())
 $$;
 
+-- Aufrufen duerfen sie nur Angemeldete. Supabase gibt neue Funktionen von sich
+-- aus auch fuer Besucher ohne Anmeldung („anon") frei.
+revoke execute on function ist_berechtigt() from public, anon;
+grant  execute on function ist_berechtigt() to authenticated, service_role;
+
 do $$
 declare t text;
 begin
-  foreach t in array array['jahrgang','titel','preis','termin','sicherung'] loop
+  foreach t in array array['jahrgang','titel','preis','termin','staffel','format',
+                           'sicherung'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists %I_lesen_offen on %I', t, t);
     execute format('drop policy if exists %I_schreiben_freigegeben on %I', t, t);
@@ -205,7 +260,7 @@ $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['jahrgang','titel','preis','termin'] loop
+  foreach t in array array['jahrgang','titel','preis','termin','staffel','format'] loop
     execute format('drop trigger if exists %I_geaendert on %I', t, t);
     execute format(
       'create trigger %I_geaendert before update on %I
@@ -213,3 +268,17 @@ begin
   end loop;
 end;
 $$;
+
+-- ------------------------------------------------------------------ Stand --
+-- Der juengste Aenderungszeitpunkt ueber alle Tabellen, die in die Werkzeuge
+-- eingehen. Die Statuszeile zeigt ihn als „Stand". Kommt eine Tabelle hinzu,
+-- gehoert sie auch hierher; sonst bleibt der Stand nach einer Aenderung alt.
+
+create or replace view stand as
+select greatest(
+  coalesce((select max(geaendert_am) from titel),   '1970-01-01'::timestamptz),
+  coalesce((select max(geaendert_am) from preis),   '1970-01-01'::timestamptz),
+  coalesce((select max(geaendert_am) from termin),  '1970-01-01'::timestamptz),
+  coalesce((select max(geaendert_am) from staffel), '1970-01-01'::timestamptz),
+  coalesce((select max(geaendert_am) from format),  '1970-01-01'::timestamptz)
+) as geaendert_am;
